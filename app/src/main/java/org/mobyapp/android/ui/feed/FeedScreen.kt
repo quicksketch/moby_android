@@ -5,15 +5,17 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -49,10 +51,11 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.SavedStateHandle
@@ -61,6 +64,7 @@ import coil3.compose.AsyncImage
 import org.mobyapp.android.data.DescriptionInfo
 import org.mobyapp.android.data.Media
 import org.mobyapp.android.data.Post
+import org.mobyapp.android.data.carouselAspectRatio
 import org.mobyapp.android.ui.FormattedText
 import org.mobyapp.android.ui.MobyTopBar
 import org.mobyapp.android.ui.POST_DELETED
@@ -91,7 +95,7 @@ fun FeedScreen(
     LaunchedEffect(saved) {
         if (saved) {
             savedStateHandle[POST_SAVED] = false
-            vm.refresh(showTop = true)
+            vm.refresh(fresh = true)
         }
     }
     // Remove a post deleted in the editor, staying at the same place in the feed.
@@ -110,8 +114,9 @@ fun FeedScreen(
             vm.reloadPost(edited)
         }
     }
-    val listState = rememberLazyListState()
-    LaunchedEffect(vm.scrollToTop) { if (vm.scrollToTop > 0) listState.scrollToItem(0) }
+    // A new list state for each fresh load starts at the top, as when the
+    // feed is opened, instead of scrolling up from where the user was.
+    val listState = remember(vm.freshLoads) { LazyListState() }
     LaunchedEffect(vm.loggedOut) { if (vm.loggedOut) onLoggedOut() }
     LaunchedEffect(vm.error) { vm.error?.let { snackbar.showSnackbar(it) } }
     var confirmLogOut by rememberSaveable { mutableStateOf(false) }
@@ -201,22 +206,24 @@ fun FeedScreen(
 
 /**
  * A post in the feed. Its date, photos and videos, description and location
- * are shown in [order], the order the site shows them in.
+ * are shown in [order], the order the site shows them in. The photos and
+ * videos are a carousel across the card's full width; the rest is inset.
  */
 @Composable
 private fun PostCard(post: Post, descriptionInfo: DescriptionInfo, order: List<String>, onClick: () -> Unit) {
+    val inset = Modifier.padding(horizontal = 16.dp)
     Card(onClick = onClick, modifier = Modifier.fillMaxWidth().testTag("post_${post.id}")) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(Modifier.padding(vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             order.forEach { part ->
                 when (part) {
-                    "date" -> Row(verticalAlignment = Alignment.CenterVertically) {
+                    "date" -> Row(verticalAlignment = Alignment.CenterVertically, modifier = inset) {
                         Text(IsoDates.display(post.date), style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
                         if (post.status == "draft") {
                             AssistChip(onClick = {}, label = { Text("Draft") })
                         }
                     }
                     "location" -> post.location?.name?.let { name ->
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = inset) {
                             Icon(Icons.Default.LocationOn, contentDescription = null, modifier = Modifier.size(14.dp))
                             Text(name, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
@@ -227,68 +234,116 @@ private fun PostCard(post: Post, descriptionInfo: DescriptionInfo, order: List<S
                             FormattedText.annotated(post.description, descriptionInfo, linkColor)
                         }
                         if (text.isNotEmpty()) {
-                            Text(text, style = MaterialTheme.typography.bodyLarge, maxLines = 8, overflow = TextOverflow.Ellipsis)
+                            Text(text, style = MaterialTheme.typography.bodyLarge, maxLines = 8, overflow = TextOverflow.Ellipsis, modifier = inset)
                         }
                     }
-                    "media" -> if (post.media.isNotEmpty()) {
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            items(post.media, key = { it.id }) { MediaThumbnail(it) }
-                        }
-                    }
+                    "media" -> if (post.media.isNotEmpty()) MediaCarousel(post.media)
                 }
             }
         }
     }
 }
 
+/**
+ * A post's photos and videos, one at a time, swiped sideways, as in social
+ * media feeds. Every item is cropped to the first one's shape, within limits,
+ * so the post doesn't change height while swiping.
+ */
 @Composable
-private fun MediaThumbnail(media: Media) {
-    val shape = RoundedCornerShape(8.dp)
-    Box(
-        modifier = Modifier
-            .size(120.dp)
-            .clip(shape)
-            .background(MaterialTheme.colorScheme.surfaceVariant),
-        contentAlignment = Alignment.Center,
-    ) {
-        if (media.type == "video") {
-            val thumbnail = media.thumbnail
-            if (thumbnail != null) {
-                AsyncImage(
-                    model = thumbnail.url,
-                    contentDescription = media.alt.ifEmpty { null },
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
+private fun MediaCarousel(media: List<Media>) {
+    val pager = rememberPagerState { media.size }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Box(Modifier.fillMaxWidth().aspectRatio(media.carouselAspectRatio).testTag("carousel")) {
+            HorizontalPager(
+                state = pager,
+                key = { media[it].id },
+                // A single item doesn't move.
+                userScrollEnabled = media.size > 1,
+                modifier = Modifier.fillMaxSize(),
+            ) { position ->
+                CarouselItem(media[position], label = carouselLabel(media[position], position, media.size))
+            }
+            if (media.size > 1) {
+                Text(
+                    "${pager.currentPage + 1}/${media.size}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = Color.White,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(10.dp)
+                        .background(Color(0x8C000000), CircleShape)
+                        .padding(horizontal = 8.dp, vertical = 3.dp)
+                        .clearAndSetSemantics {},
                 )
             }
-            // Without a thumbnail, remote videos are not downloaded just to
-            // show a frame.
-            val onImage = thumbnail != null
+        }
+        if (media.size > 1) PageDots(media.size, pager.currentPage)
+    }
+}
+
+/** What screen readers read for an item: its alt text, kind, and place. */
+private fun carouselLabel(item: Media, position: Int, count: Int): String {
+    val kind = if (item.type == "video") "Video" else "Photo"
+    val place = if (count > 1) "$kind ${position + 1} of $count" else kind
+    return if (item.alt.isEmpty()) place else "${item.alt}, $place"
+}
+
+/** One photo or video in a carousel, cropped to fill it. */
+@Composable
+private fun CarouselItem(media: Media, label: String) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.surfaceVariant)
+            .clearAndSetSemantics { contentDescription = label },
+        contentAlignment = Alignment.Center,
+    ) {
+        val isVideo = media.type == "video"
+        // Not every photo has a thumbnail, such as HEIC from other apps.
+        // Without one, remote videos aren't downloaded just to show a frame.
+        val image = media.thumbnail?.url ?: media.url.takeIf { !isVideo }
+        if (image != null) {
+            AsyncImage(model = image, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+        }
+        if (isVideo) {
+            val onImage = media.thumbnail != null
+            val color = if (onImage) Color.White else LocalContentColor.current
+            val scrim = if (onImage) Color(0x73000000) else Color.Transparent
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Icon(
                     Icons.Default.PlayArrow,
-                    contentDescription = "Video",
-                    tint = if (onImage) Color.White else LocalContentColor.current,
-                    modifier = Modifier
-                        .size(40.dp)
-                        .then(if (onImage) Modifier.background(Color(0x66000000), CircleShape) else Modifier),
+                    contentDescription = null,
+                    tint = color,
+                    modifier = Modifier.size(64.dp).background(scrim, CircleShape).padding(12.dp),
                 )
                 media.duration?.let {
                     Text(
                         formatDuration(it),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = if (onImage) Color.White else LocalContentColor.current,
-                        modifier = if (onImage) Modifier.padding(top = 4.dp).background(Color(0x66000000), RoundedCornerShape(4.dp)).padding(horizontal = 4.dp) else Modifier,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = color,
+                        modifier = Modifier.padding(top = 6.dp).background(scrim, RoundedCornerShape(4.dp)).padding(horizontal = 6.dp, vertical = 2.dp),
                     )
                 }
             }
-        } else {
-            AsyncImage(
-                // Not every photo has a thumbnail, such as HEIC from other apps.
-                model = media.thumbnail?.url ?: media.url,
-                contentDescription = media.alt.ifEmpty { null },
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize(),
+        }
+    }
+}
+
+/** Dots under a carousel, the current one filled. */
+@Composable
+private fun PageDots(count: Int, current: Int) {
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+        modifier = Modifier.fillMaxWidth().clearAndSetSemantics {},
+    ) {
+        repeat(count) { i ->
+            Box(
+                Modifier
+                    .size(6.dp)
+                    .background(
+                        if (i == current) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.3f),
+                        CircleShape,
+                    ),
             )
         }
     }

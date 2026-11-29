@@ -48,8 +48,12 @@ class FeedViewModel(private val app: MobyApplication) : ViewModel() {
     var loggedOut by mutableStateOf(false)
         private set
 
-    /** Incremented when the feed should scroll to the top, after a post is saved. */
-    var scrollToTop by mutableStateOf(0)
+    /**
+     * Incremented when the feed is shown afresh, after a post is saved. The
+     * screen then starts a new list at the top, as on opening the feed,
+     * rather than scrolling up to the new post.
+     */
+    var freshLoads by mutableStateOf(0)
         private set
 
     private var page = 0
@@ -57,7 +61,7 @@ class FeedViewModel(private val app: MobyApplication) : ViewModel() {
     private val deletedIds = mutableSetOf<Long>()
     /** Whether a post was deleted while a page was loading. */
     private var reloadPage = false
-    private var scrollAfterLoad = false
+    private var freshAfterLoad = false
 
     init {
         refresh()
@@ -66,11 +70,11 @@ class FeedViewModel(private val app: MobyApplication) : ViewModel() {
     /**
      * Reloads the first page.
      *
-     * @param showTop Whether to scroll to the top afterwards, so a new post
-     *   is visible.
+     * @param fresh Whether to show the feed afresh afterwards, from the top,
+     *   so a new post is visible.
      */
-    fun refresh(showTop: Boolean = false) {
-        if (showTop) scrollAfterLoad = true
+    fun refresh(fresh: Boolean = false) {
+        if (fresh) freshAfterLoad = true
         if (refreshing) return
         refreshing = true
         load(page = 0)
@@ -97,9 +101,9 @@ class FeedViewModel(private val app: MobyApplication) : ViewModel() {
                 posts.addAll(result.posts.filter { it.id !in shown && it.id !in deletedIds })
                 this@FeedViewModel.page = page
                 hasMore = (page + 1) * result.limit < result.total
-                if (page == 0 && scrollAfterLoad) {
-                    scrollAfterLoad = false
-                    scrollToTop++
+                if (page == 0 && freshAfterLoad) {
+                    freshAfterLoad = false
+                    freshLoads++
                 }
             } catch (e: Exception) {
                 if (e.isUnauthorized) {

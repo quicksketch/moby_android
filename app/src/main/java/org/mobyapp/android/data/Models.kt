@@ -188,6 +188,34 @@ data class Media(
 
 data class Thumbnail(val url: String, val width: Int? = null, val height: Int? = null)
 
+/**
+ * Width over height, from the original's size, or else its thumbnail's, or
+ * null if neither is known.
+ */
+val Media.aspectRatio: Float?
+    get() = when {
+        width != null && height != null && width > 0 && height > 0 -> width.toFloat() / height
+        thumbnail?.width != null && thumbnail.height != null && thumbnail.width > 0 && thumbnail.height > 0 ->
+            thumbnail.width.toFloat() / thumbnail.height
+        else -> null
+    }
+
+/** The tallest a feed carousel can be, as width over height: 4:5. */
+const val TALLEST_CAROUSEL = 4f / 5f
+
+/** The widest a feed carousel can be: 1.91:1. */
+const val WIDEST_CAROUSEL = 1.91f
+
+/**
+ * The shape of a post's media carousel in the feed, as width over height.
+ *
+ * The first item sets it, between 4:5 and 1.91:1, as in social media feeds.
+ * Every item is cropped to it, so the post doesn't change height as the user
+ * swipes. Without a known size it's square.
+ */
+val List<Media>.carouselAspectRatio: Float
+    get() = firstOrNull()?.aspectRatio?.coerceIn(TALLEST_CAROUSEL, WIDEST_CAROUSEL) ?: 1f
+
 data class Location(
     val name: String? = null,
     val latitude: Double? = null,
