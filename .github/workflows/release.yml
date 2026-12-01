@@ -79,12 +79,47 @@ jobs:
         run: |
           apksigner=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner
           "$apksigner" verify --print-certs app/build/outputs/apk/release/app-release.apk | tee signature.txt
-          echo "sha256=$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' signature.txt)" >> "$GITHUB_OUTPUT"
+          # The line's prefix differs between versions of apksigner, such as
+          # "Signer #1 certificate" or "V2 Signer: certificate".
+          sha256=$(sed -n 's/^.*certificate SHA-256 digest: //p' signature.txt | head -1)
+          if [[ -z "$sha256" ]]; then
+            echo "::warning::Couldn't read the certificate's SHA-256 fingerprint from apksigner."
+          fi
+          echo "sha256=$sha256" >> "$GITHUB_OUTPUT"
           # Not -strict: Android signing keys are self-signed, which it rejects.
           if ! jarsigner -verify app/build/outputs/bundle/release/app-release.aab | grep -q '^jar verified'; then
             echo "::error::The app bundle is not signed."
             exit 1
           fi
+
+      # Read from the built APK, so the release page always matches the files.
+      - name: Read the supported Android versions
+        id: sdk
+        run: |
+          aapt2=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/aapt2
+          badging=$("$aapt2" dump badging app/build/outputs/apk/release/app-release.apk)
+          min=$(sed -n "s/^minSdkVersion:'\([0-9]*\)'.*/\1/p" <<< "$badging")
+          target=$(sed -n "s/^targetSdkVersion:'\([0-9]*\)'.*/\1/p" <<< "$badging")
+          if [[ -z "$min" || -z "$target" ]]; then
+            echo "::error::Couldn't read the SDK versions from the APK."
+            exit 1
+          fi
+          # Android's version number for each API level.
+          declare -A names=(
+            [21]=5.0 [22]=5.1 [23]=6.0 [24]=7.0 [25]=7.1 [26]=8.0 [27]=8.1
+            [28]=9 [29]=10 [30]=11 [31]=12 [32]=12L [33]=13 [34]=14 [35]=15
+            [36]=16 [37]=17
+          )
+          label() {
+            if [[ -n "${names[$1]}" ]]; then
+              echo "Android ${names[$1]} (API $1)"
+            else
+              echo "API $1"
+            fi
+          }
+          echo "min=$min" >> "$GITHUB_OUTPUT"
+          echo "target=$target" >> "$GITHUB_OUTPUT"
+          echo "requirements=Requires $(label "$min") or later. Targets $(label "$target")." >> "$GITHUB_OUTPUT"
 
       - name: Attach the bundle and APK to the release
         env:
@@ -97,6 +132,27 @@ jobs:
           cp app/build/outputs/apk/release/app-release.apk "dist/moby-android-$VERSION.apk"
           gh release upload "$TAG" dist/* --clobber
 
+      # Keeps the notes already written, and replaces any earlier requirements
+      # section, so running the workflow again doesn't add a second one.
+      - name: Add the requirements to the release notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+          REQUIREMENTS: ${{ steps.sdk.outputs.requirements }}
+        run: |
+          gh release view "$TAG" --json body --jq .body > notes.md
+          sed -i '/^<!-- requirements -->$/,$d' notes.md
+          # Drop trailing blank lines before adding the section.
+          sed -i -e :a -e '/^\n*$/{$d;N;ba' -e '}' notes.md
+          {
+            [[ -s notes.md ]] && echo
+            echo "<!-- requirements -->"
+            echo "### Requirements"
+            echo
+            echo "$REQUIREMENTS"
+          } >> notes.md
+          gh release edit "$TAG" --notes-file notes.md
+
       - name: Write the build summary
         env:
           TAG: ${{ github.event.release.tag_name }}
@@ -104,6 +160,7 @@ jobs:
           VERSION_CODE: ${{ steps.version.outputs.code }}
           CERT_SHA256: ${{ steps.signature.outputs.sha256 }}
           RELEASE_URL: ${{ github.event.release.html_url }}
+          REQUIREMENTS: ${{ steps.sdk.outputs.requirements }}
         run: |
           aab="moby-android-$VERSION.aab"
           apk="moby-android-$VERSION.apk"
@@ -111,6 +168,8 @@ jobs:
             echo "## Moby for Android $VERSION"
             echo
             echo "Attached to [release $TAG]($RELEASE_URL). Version name \`$VERSION\`, version code \`$VERSION_CODE\`."
+            echo
+            echo "$REQUIREMENTS"
             echo
             echo "| File | Size | SHA-256 |"
             echo "|---|---|---|"
