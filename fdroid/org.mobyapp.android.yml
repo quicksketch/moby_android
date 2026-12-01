@@ -1,0 +1,38 @@
+# Metadata for F-Droid, to submit as metadata/org.mobyapp.android.yml in
+# https://gitlab.com/fdroid/fdroiddata. F-Droid's copy is the one that
+# counts; this is the starting point. See "F-Droid" in README.md.
+#
+# F-Droid builds the app from each new tag. It publishes the APK attached to
+# the GitHub release (Binaries) only if it matches F-Droid's own build and is
+# signed with the upload key (AllowedAPKSigningKeys), so copies from F-Droid
+# and from GitHub can update each other.
+Categories:
+  - Internet
+  - Multimedia
+License: GPL-2.0-or-later
+AuthorName: Nathaniel Haug
+WebSite: https://mobyapp.org
+SourceCode: https://github.com/quicksketch/moby_android
+IssueTracker: https://github.com/quicksketch/moby_android/issues
+Changelog: https://github.com/quicksketch/moby_android/releases
+
+AutoName: Moby
+
+RepoType: git
+Repo: https://github.com/quicksketch/moby_android.git
+Binaries: https://github.com/quicksketch/moby_android/releases/download/%v/moby-android-%v.apk
+
+Builds:
+  - versionName: 1.0.1
+    versionCode: 1000001
+    commit: 1.0.1
+    subdir: app
+    gradle:
+      - yes
+
+AllowedAPKSigningKeys: 825c6162d65a075330ceeeb04b97254b3244119cc5cd3b591f160af6eab8dec4
+
+AutoUpdateMode: Version
+UpdateCheckMode: Tags
+CurrentVersion: 1.0.1
+CurrentVersionCode: 1000001

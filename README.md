@@ -84,17 +84,26 @@ The first build downloads Gradle and the dependencies.
 
 ## Releasing
 
-Publishing a release on GitHub runs `.github/workflows/release.yml`. It runs
-the unit tests, builds a signed app bundle (`.aab`, for Google Play) and APK,
-checks both signatures, and attaches them to the release as
-`moby-android-{version}.aab` and `.apk`.
+1. In `app/build.gradle.kts`, set `versionName` and `versionCode`. The
+   version code is major × 1,000,000 + minor × 1,000 + patch, so 1.2.3 is
+   1002003, and each release's is higher than the last, as Google Play and
+   F-Droid require.
+2. Add the release notes F-Droid shows, in
+   `fastlane/metadata/android/en-US/changelogs/{versionCode}.txt`, at most
+   500 characters.
+3. Commit, then publish a GitHub release whose tag is the version, such as
+   `1.2.3` or `v1.2.3`.
 
-- **Tag:** the release's tag sets the version and must look like `v1.2.3`.
-  The version code is major × 1,000,000 + minor × 1,000 + patch, so each
-  release's is higher than the last, as Google Play requires.
+Publishing the release runs `.github/workflows/release.yml`. It checks that
+the tag matches the version in `app/build.gradle.kts`, runs the unit tests,
+builds a signed app bundle (`.aab`, for Google Play) and APK, checks both
+signatures, and attaches them to the release as `moby-android-{version}.aab`
+and `.apk`.
+
 - **Signing:** both are signed with the upload key. Google Play re-signs the
   bundle with the app signing key it holds, so the APK can't update an
-  install from Google Play, or the reverse.
+  install from Google Play, or the reverse. F-Droid distributes the same APK,
+  so copies from F-Droid and from GitHub can update each other.
 - **Secrets** (Settings → Secrets and variables → Actions):
 
   | Secret | Value |
@@ -113,6 +122,26 @@ keyAlias=upload
 
 Then `./gradlew bundleRelease assembleRelease`. Without it, release builds
 are unsigned. Keystores and `keystore.properties` are in `.gitignore`.
+
+## F-Droid
+
+F-Droid builds the app itself from each new tag, then publishes the APK
+attached to the GitHub release if the two builds are identical. Otherwise it
+skips that version. So the release build must be reproducible:
+
+- The version is written in `app/build.gradle.kts`, not passed in when
+  building, because F-Droid reads it from the source.
+- The APK leaves out the dependency list that only Google can read, and the
+  Git commit (`dependenciesInfo` and `vcsInfo` in `app/build.gradle.kts`).
+- Don't add anything to the build that varies between machines or builds,
+  such as timestamps or absolute paths.
+
+F-Droid's store listing comes from `fastlane/metadata/android/en-US/`:
+`title.txt`, `short_description.txt` (80 characters), `full_description.txt`
+(4,000 characters, simple HTML), `images/` and `changelogs/`.
+`fdroid/org.mobyapp.android.yml` is the metadata to submit to
+[fdroiddata](https://gitlab.com/fdroid/fdroiddata), whose copy then takes
+over.
 
 ## Testing against a local DDEV site
 
@@ -137,3 +166,9 @@ builds require HTTPS.
   store with each site's encrypted token, and each site's settings.
 - `util/`: HTML encoding of descriptions, and ISO 8601 dates.
 - `ui/sites`, `ui/login`, `ui/feed`, `ui/post`, `ui/editor`, `ui/settings`: the screens and their view models.
+
+## License
+
+Moby for Android is free software, licensed under the GNU General Public
+License, version 2 or later. See [LICENSE.txt](LICENSE.txt) for the complete
+text.

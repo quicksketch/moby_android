@@ -25,9 +25,20 @@ android {
         applicationId = "org.mobyapp.android"
         minSdk = 26
         targetSdk = 37
-        // The release workflow sets these from the release's tag.
-        versionCode = providers.gradleProperty("mobyVersionCode").orNull?.toInt() ?: 1
-        versionName = providers.gradleProperty("mobyVersionName").orNull ?: "0.1.0"
+        // Bump both before tagging a release; the release workflow checks
+        // that they match the tag. They're written out here, not computed,
+        // because F-Droid reads them from the source at each tag.
+        // versionCode is major × 1,000,000 + minor × 1,000 + patch.
+        versionCode = 1000001
+        versionName = "1.0.1"
+    }
+
+    // Leave out the dependency list that only Google can read, which F-Droid
+    // rejects. F-Droid rebuilds the app and only publishes the release's APK
+    // if the two match, so nothing machine- or checkout-specific belongs in it.
+    dependenciesInfo {
+        includeInApk = false
+        includeInBundle = false
     }
 
     signingConfigs {
@@ -46,6 +57,9 @@ android {
     buildTypes {
         release {
             signingConfig = signingConfigs.findByName("release")
+            // The Git commit, recorded otherwise, differs if F-Droid's checkout
+            // has local changes.
+            vcsInfo.include = false
             isMinifyEnabled = false
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }

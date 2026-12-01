@@ -1,0 +1,19 @@
+<p>Moby posts photos, videos, and short updates from your phone to a website you control. It feels like a social media app, but your posts live on your site.</p>
+
+<p>Moby works with any website running a Moby module. The module for <a href="https://backdropcms.org">Backdrop CMS</a> is available now, and the REST API is documented so any platform can support the app.</p>
+
+<p><b>Features</b></p>
+<ul>
+<li><b>Photos and videos:</b> pick as many as your site allows. Each starts uploading right away, with its own progress bar.</li>
+<li><b>Big videos, handled:</b> videos larger than your site accepts are compressed on your phone to fit.</li>
+<li><b>Tags, dates, and places:</b> add a description, tags and #hashtags, the date, and where you are. Your location is only used when you ask for it.</li>
+<li><b>Alt text:</b> describe your photos and videos for people who use screen readers. The app works with TalkBack.</li>
+<li><b>Browse and edit:</b> see your site's recent posts, view each one as it appears on your site, and edit or delete it.</li>
+<li><b>Several sites:</b> connect as many sites as you like, each with its own login.</li>
+<li><b>Sharing:</b> share photos and videos from any other app into a new post.</li>
+<li><b>Fits your site:</b> Moby reads your site's settings and adapts its login, file types and sizes, and features.</li>
+</ul>
+
+<p><b>Private by design:</b> your posts go only to the sites you add. Moby has no accounts, servers, ads, or tracking of its own, and doesn't use Google Play services.</p>
+
+<p>To try it, add the demo site <i>demo.mobyapp.org</i>. Learn more at <a href="https://mobyapp.org">mobyapp.org</a>.</p>

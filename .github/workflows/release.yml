@@ -1,9 +1,11 @@
 # Builds a signed app bundle (for Google Play) and APK when a GitHub release
-# is published, and attaches both to the release.
+# is published, and attaches both to the release. F-Droid distributes the same
+# APK: it rebuilds the app from the tag, and publishes this APK if they match.
 #
-# The release's tag sets the version, and must look like v1.2.3 or 1.2.3.
-# The version code is major × 1,000,000 + minor × 1,000 + patch, so it rises
-# with every release, as Google Play requires.
+# The release's tag must look like v1.2.3 or 1.2.3, and match versionName and
+# versionCode in app/build.gradle.kts. The version code is major × 1,000,000 +
+# minor × 1,000 + patch, so it rises with every release, as Google Play and
+# F-Droid require.
 #
 # Repository secrets (Settings → Secrets and variables → Actions):
 #   ANDROID_UPLOAD_KEYSTORE_BASE64  The upload keystore: base64 -w0 moby-upload.jks
@@ -32,7 +34,9 @@ jobs:
           java-version: 21
           cache: gradle
 
-      - name: Work out the version from the tag
+      # The version is written in app/build.gradle.kts, where F-Droid reads it,
+      # so the tag must match it rather than set it.
+      - name: Check the version matches the tag
         id: version
         env:
           TAG: ${{ github.event.release.tag_name }}
@@ -46,8 +50,19 @@ jobs:
             echo "::error::Minor and patch versions must be below 1000."
             exit 1
           fi
-          echo "name=$major.$minor.$patch" >> "$GITHUB_OUTPUT"
-          echo "code=$(( major * 1000000 + minor * 1000 + patch ))" >> "$GITHUB_OUTPUT"
+          name="$major.$minor.$patch"
+          code=$(( major * 1000000 + minor * 1000 + patch ))
+          gradle_name=$(sed -n 's/^ *versionName = "\(.*\)"$/\1/p' app/build.gradle.kts)
+          gradle_code=$(sed -n 's/^ *versionCode = \([0-9]*\)$/\1/p' app/build.gradle.kts)
+          if [[ "$gradle_name" != "$name" || "$gradle_code" != "$code" ]]; then
+            echo "::error::app/build.gradle.kts has versionName \"$gradle_name\" and versionCode $gradle_code, but the tag \"$TAG\" needs \"$name\" and $code. Update them, commit, and tag that commit."
+            exit 1
+          fi
+          if [[ ! -f "fastlane/metadata/android/en-US/changelogs/$code.txt" ]]; then
+            echo "::warning::F-Droid shows no release notes for this version. Add fastlane/metadata/android/en-US/changelogs/$code.txt before tagging."
+          fi
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+          echo "code=$code" >> "$GITHUB_OUTPUT"
 
       - name: Restore the upload key
         env:
@@ -69,10 +84,7 @@ jobs:
           MOBY_KEYSTORE_FILE: ${{ runner.temp }}/upload.jks
           MOBY_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_UPLOAD_KEYSTORE_PASSWORD }}
           MOBY_KEY_ALIAS: ${{ secrets.ANDROID_UPLOAD_KEY_ALIAS }}
-        run: >-
-          ./gradlew bundleRelease assembleRelease
-          -PmobyVersionCode=${{ steps.version.outputs.code }}
-          -PmobyVersionName=${{ steps.version.outputs.name }}
+        run: ./gradlew bundleRelease assembleRelease
 
       - name: Check the signatures
         id: signature
@@ -194,6 +206,10 @@ jobs:
             echo "- **With adb:** \`adb install -r $apk\` installs or updates it on a phone connected by USB."
             echo
             echo "The APK is signed with the upload key, not Google Play's key. It can't update a copy installed from Google Play, nor can Google Play update it. Uninstall one to switch to the other, which deletes the app's saved sites and logins."
+            echo
+            echo "### F-Droid"
+            echo
+            echo "F-Droid checks for new tags daily, rebuilds the app from \`$TAG\`, and publishes \`$apk\` from this release if its own build matches. Copies from F-Droid and from this release can update each other. If the builds differ, F-Droid skips this version; its build log is at https://monitor.f-droid.org."
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Delete the upload key
