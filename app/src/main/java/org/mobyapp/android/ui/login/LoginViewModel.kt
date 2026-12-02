@@ -89,7 +89,14 @@ class LoginViewModel(private val app: MobyApplication, siteId: String?) : ViewMo
         siteUrl = url
         setupIssues = emptyList()
         run {
-            val result = app.api(url).discover()
+            // Only a site being added follows a redirect, such as from
+            // example.com to www.example.com, and uses the address it leads
+            // to. A saved site that redirects shows an error naming its new
+            // address instead, so its login can't move to another server
+            // without the user knowing.
+            val found = app.api(url).discoverSite(followRedirects = !isSavedSite)
+            siteUrl = found.siteUrl
+            val result = found.discovery
             setupIssues = result.setupIssues
             // A site whose module is too old for the app, or an app too old
             // for the site, can't be used.

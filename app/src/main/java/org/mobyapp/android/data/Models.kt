@@ -26,6 +26,14 @@ data class Discovery(
 )
 
 /**
+ * Discovery for a site being added.
+ *
+ * @property siteUrl The site's address after any redirects, such as
+ *   "https://www.example.com" for "example.com". Requests use this address.
+ */
+data class SiteDiscovery(val siteUrl: String, val discovery: Discovery)
+
+/**
  * The API versions a site serves.
  *
  * @property version The newest version the site implements.

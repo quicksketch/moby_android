@@ -61,6 +61,72 @@ class MobyApiTest {
         assertEquals(listOf("p", "strong", "a"), discovery.description.tags)
     }
 
+    /** A minimal discovery response. */
+    private val minimalDiscovery = """{"api_version":2,"site":{"name":"Example","url":"https:\/\/example.com\/"},
+        "limits":{"max_upload_size":1000,"max_media_per_post":3},
+        "media":{"image":{"extensions":["jpg"],"max_size":1000},"video":{"extensions":["mp4"],"max_size":1000}}}"""
+
+    @Test
+    fun discoverSiteFindsTheAddressAfterARedirect() = runTest {
+        // Like example.com redirecting to www.example.com: here the site
+        // moves to a path on the same test server.
+        server.enqueue(MockResponse().setResponseCode(301).setHeader("Location", "/www/api/moby/meta?api=2"))
+        respond(200, minimalDiscovery)
+        val found = api.discoverSite(followRedirects = true)
+        assertEquals(server.url("/www").toString(), found.siteUrl)
+        assertEquals("Example", found.discovery.site.name)
+    }
+
+    @Test
+    fun discoverSiteKeepsTheAddressWithoutARedirect() = runTest {
+        respond(200, minimalDiscovery)
+        assertEquals(server.url("/").toString().trimEnd('/'), api.discoverSite(followRedirects = true).siteUrl)
+    }
+
+    @Test
+    fun aSavedSiteDoesNotFollowARedirect() = runTest {
+        // Logging in to a saved site again: a redirect added since could
+        // otherwise move its login to another server.
+        server.enqueue(MockResponse().setResponseCode(301).setHeader("Location", "https://evil.example/api/moby/meta?api=2"))
+        try {
+            api.discoverSite(followRedirects = false)
+            fail("A saved site's redirect should not be followed")
+        } catch (e: ApiException) {
+            assertEquals("redirected", e.code)
+            assertEquals("This site has moved to evil.example. Add the site again using that address.", e.message)
+        }
+        assertEquals(1, server.requestCount)
+    }
+
+    @Test
+    fun requestsWithTheTokenDoNotFollowRedirects() = runTest {
+        token = "moby_secret"
+        server.enqueue(MockResponse().setResponseCode(302).setHeader("Location", "/elsewhere/api/moby/posts?api=2"))
+        try {
+            api.listPosts()
+            fail("A redirected request should fail")
+        } catch (e: ApiException) {
+            assertEquals("redirected", e.code)
+        }
+        assertEquals(1, server.requestCount)
+    }
+
+    @Test
+    fun loginIsNotResentAsAGetAfterARedirect() = runTest {
+        // HttpURLConnection would resend the POST as a GET, without the
+        // credentials, which the site refuses with a confusing 405.
+        server.enqueue(MockResponse().setResponseCode(301).setHeader("Location", "https://www.example.com/api/moby/auth/token?api=2"))
+        try {
+            api.login("password", mapOf("username" to "Tim Erickson", "password" to "secret"), "Pixel 9")
+            fail("A redirected login should fail")
+        } catch (e: ApiException) {
+            assertEquals("redirected", e.code)
+            assertEquals("This site has moved to www.example.com. Add the site again using that address.", e.message)
+        }
+        assertEquals("POST", server.takeRequest().method)
+        assertEquals(1, server.requestCount)
+    }
+
     @Test
     fun logsInWithoutATokenAndSendsTheDeviceName() = runTest {
         respond(201, """{"token":"moby_abc","token_type":"Bearer","user":{"id":1,"name":"nate","url":"u","permissions":{"create":true,"publish":true}}}""")

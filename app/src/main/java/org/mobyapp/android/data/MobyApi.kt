@@ -51,6 +51,24 @@ class MobyApi(
     suspend fun discover(): Discovery = get("/meta", JsonModels::discovery)
 
     /**
+     * Loads discovery for the login screen, and finds the site's address.
+     *
+     * @param followRedirects Whether to follow redirects, such as from
+     *   example.com to www.example.com, and use the address they lead to.
+     *   Only for a site being added, whose address the user just typed and
+     *   is shown. Never for a saved site: a redirect added later could
+     *   otherwise move its login to another server without the user knowing.
+     */
+    suspend fun discoverSite(followRedirects: Boolean): SiteDiscovery {
+        val response = request("GET", "/meta", followRedirects = followRedirects)
+        // The redirected URL ends with the same path, after the site's address.
+        val url = response.url.toString()
+        val end = url.indexOf("/api/moby/meta")
+        val siteUrl = if (end > 0) url.substring(0, end) else baseUrl.removeSuffix("/api/moby")
+        return SiteDiscovery(siteUrl, parse(response.body, JsonModels::discovery))
+    }
+
+    /**
      * Logs in with a mechanism's credentials, or sends a later step of a
      * login. Some mechanisms answer with another step instead of a token.
      *
@@ -140,7 +158,31 @@ class MobyApi(
         contentType: String? = null,
         streamLength: Long? = null,
         writeBody: ((OutputStream) -> Unit)? = null,
-    ): String = withContext(Dispatchers.IO) {
+    ): String = request(method, path, contentType, streamLength, writeBody).body
+
+    /** A response body, and the URL it came from after any redirects. */
+    private class Response(val body: String, val url: URL)
+
+    /**
+     * Sends a request, as [execute] does, and also returns the URL the
+     * response came from.
+     *
+     * Redirects aren't followed, so credentials and the token are only ever
+     * sent to the site's saved address. (HttpURLConnection would also resend
+     * a redirected POST as a GET without its body.) A redirect is an error
+     * that names the site's new address, so the user can add the site again
+     * knowingly.
+     *
+     * @param followRedirects Only for [discoverSite] when adding a site.
+     */
+    private suspend fun request(
+        method: String,
+        path: String,
+        contentType: String? = null,
+        streamLength: Long? = null,
+        writeBody: ((OutputStream) -> Unit)? = null,
+        followRedirects: Boolean = false,
+    ): Response = withContext(Dispatchers.IO) {
         // Every request says which API version the app is built for.
         val versioned = path + (if ('?' in path) "&" else "?") + "api=${ApiVersion.CURRENT}"
         val connection = URL(baseUrl + versioned).openConnection() as HttpURLConnection
@@ -155,6 +197,7 @@ class MobyApi(
             connection.readTimeout = http.readTimeoutMs
             connection.useCaches = false
             connection.requestMethod = method
+            connection.instanceFollowRedirects = followRedirects
             connection.setRequestProperty("Accept", "application/json")
             token()?.let { connection.setRequestProperty("Authorization", "Bearer $it") }
             if (writeBody != null) {
@@ -164,13 +207,27 @@ class MobyApi(
                 connection.outputStream.use(writeBody)
             }
             val status = connection.responseCode
+            if (status in 300..399) throw redirectError(status, connection.getHeaderField("Location"), connection.url)
             val stream = if (status in 200..299) connection.inputStream else connection.errorStream
             val body = stream?.use { it.readBytes().toString(Charsets.UTF_8) }.orEmpty()
             if (status !in 200..299) throw parseError(status, body)
-            body
+            Response(body, connection.url)
         } finally {
             cancel?.dispose()
         }
+    }
+
+    /** The error for a redirect that wasn't followed, naming the new address if it can. */
+    private fun redirectError(status: Int, location: String?, from: URL): ApiException {
+        val target = location?.let { runCatching { URL(from, it).toString() }.getOrNull() }
+        val end = target?.indexOf("/api/moby/") ?: -1
+        val message = if (target != null && end > 0) {
+            val address = target.substring(0, end).removePrefix("https://").removePrefix("http://")
+            "This site has moved to $address. Add the site again using that address."
+        } else {
+            "The site redirected the request to another address. Check the site's address and add it again."
+        }
+        return ApiException(status, "redirected", message)
     }
 
     private fun parseError(status: Int, body: String): ApiException {
